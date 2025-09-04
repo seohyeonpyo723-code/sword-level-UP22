@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no" />
+<title>검 강화 시뮬레이터</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#0f172a; color:#e6eef8; display:flex; align-items:flex-start; gap:24px; padding:24px; min-height:100vh; }
+  .card { background:linear-gradient(180deg,#111827,#0b1220); border-radius:12px; padding:18px; box-shadow:0 6px 18px rgba(2,6,23,.6); width:380px; }
+  h1 { margin:0 0 12px 0; font-size:22px; }
+  .stat { display:flex; justify-content:space-between; margin:10px 0; padding:10px; background:rgba(255,255,255,0.02); border-radius:8px; font-size:16px; }
+  .controls { margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; }
+  button { padding:14px 18px; border-radius:10px; border:0; cursor:pointer; background:#2563eb; color:white; font-weight:600; font-size:16px; flex:1; min-width:45%; }
+  button.ghost { background:transparent; border:1px solid rgba(255,255,255,0.08); color:#cde0ff; }
+  .log { background:#020617; padding:12px; margin-top:12px; border-radius:8px; max-height:300px; overflow:auto; font-size:14px; color:#bcd3ff; }
+  .bar { height:14px; background:rgba(255,255,255,0.06); border-radius:8px; overflow:hidden; margin-top:6px; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,#34d399,#06b6d4); width:0%; }
+  .big { font-size:28px; font-weight:700; }
+  .danger { color:#ff7b7b; font-weight:700; }
+  .success { color:#9bf6b3; font-weight:700; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>검 강화 시뮬레이터</h1>
+
+  <div class="stat"><div>무기명</div><div id="weaponName">초보자의 검</div></div>
+  <div class="stat"><div>강화 레벨</div><div id="level" class="big">+0</div></div>
+  <div class="stat"><div>내 자금</div><div id="money">100,000</div></div>
+  <div class="stat"><div>강화 비용</div><div id="cost">1,000</div></div>
+  <div class="stat"><div>현재 판매가</div><div id="sellPrice">800</div></div>
+  <div class="stat"><div>방지권</div><div id="tickets">0개</div></div>
+
+  <div>
+    <div>성공 확률: <span id="chance">100%</span></div>
+    <div class="bar"><i id="chanceBar"></i></div>
+  </div>
+
+  <div class="controls">
+    <button id="enhanceBtn">강화 시도</button>
+    <button id="sellBtn" class="ghost">검 팔기</button>
+    <button id="buyTicketBtn" class="ghost">방지권 구매 (50,000)</button>
+    <button id="repairBtn" class="ghost">수리</button>
+    <button id="resetBtn" class="ghost">초기화</button>
+  </div>
+
+  <div class="log" id="log"></div>
+</div>
+
+<audio id="soundSuccess" src="https://www.myinstants.com/media/sounds/success.mp3"></audio>
+<audio id="soundFail" src="https://www.myinstants.com/media/sounds/fail.mp3"></audio>
+
+<script>
+(() => {
+  const CONFIG = {
+    maxLevel: 20,
+    baseMoney: 100000,
+    baseCost: 1000,
+    successBase: 1.0,          // 0강부터 100% 성공
+    successDecayPerLevel: 0.06,
+    breakBaseChance: 0.02,
+    breakIncrementPerLevel: 0.03,
+    repairMultiplier: 1.2,
+    ticketPrice: 50000
+  };
+
+  let state = {
+    name: "초보자의 검",
+    level: 0,
+    money: CONFIG.baseMoney,
+    isBroken: false,
+    tickets: 0
+  };
+
+  const $ = id => document.getElementById(id);
+  const log = (txt, cls='') => {
+    const el = $('log');
+    const p = document.createElement('div');
+    p.innerHTML = txt;
+    if(cls) p.classList.add(cls);
+    el.prepend(p);
+  };
+
+  const rnd = () => Math.random();
+
+  function getSuccessChance(level) {
+    return Math.max(CONFIG.successBase - level * CONFIG.successDecayPerLevel, 0.02);
+  }
+
+  function getCost(level) {
+    if(level <5) return Math.round(CONFIG.baseCost*Math.pow(1.5,level));
+    else if(level<11) return Math.round(CONFIG.baseCost*Math.pow(1.5,5)*Math.pow(2,level-5));
+    else if(level<14) return Math.round(CONFIG.baseCost*Math.pow(1.5,5)*Math.pow(2,6)*Math.pow(2.5,level-11));
+    else return Math.round(CONFIG.baseCost*Math.pow(1.5,5)*Math.pow(2,6)*Math.pow(2.5,3)*Math.pow(3,level-14));
+  }
+
+  function getBreakChance(level){
+    return Math.min(0.5, CONFIG.breakBaseChance + level * CONFIG.breakIncrementPerLevel);
+  }
+
+  function getSellPrice(level){
+    let price = 800;
+    for(let i=1;i<=level;i++){
+      if(i<=4) price*=1.5;
+      else if(i<=10) price*=2;
+      else if(i<=13) price*=3;
+      else price*=4;
+    }
+    return Math.round(price);
+  }
+
+  function getRequiredTickets(level){
+    if(level>=1 && level<=4) return 1;
+    if(level>=5 && level<=10) return 2;
+    if(level>=11 && level<=13) return 4;
+    if(level>=14 && level<=19) return 8;
+    if(level>=20) return 32;
+    return 0;
+  }
+
+  function render(){
+    $('weaponName').textContent = state.name + (state.isBroken ? " (파괴됨)":"");
+    $('level').textContent = `+${state.level}`;
+    $('money').textContent = state.money.toLocaleString();
+    $('cost').textContent = getCost(state.level).toLocaleString();
+    $('sellPrice').textContent = getSellPrice(state.level).toLocaleString();
+    $('tickets').textContent = state.tickets + "개";
+    const chance = Math.round(getSuccessChance(state.level)*100);
+    $('chance').textContent = `${chance}%`;
+    $('chanceBar').style.width = chance + '%';
+  }
+
+  const soundSuccess = $('soundSuccess');
+  const soundFail = $('soundFail');
+
+  function enhance(){
+    if(state.isBroken){
+      log(`<span class="danger">장비가 파괴되어 강화할 수 없습니다.</span>`); return;
+    }
+    const cost = getCost(state.level);
+    if(state.money<cost){
+      log(`<span class="danger">자금 부족: ${cost.toLocaleString()}원 필요</span>`); return;
+    }
+    state.money -= cost;
+    const successChance = getSuccessChance(state.level);
+    const r = rnd();
+    log(`강화 시도 - 비용 ${cost.toLocaleString()}원, 성공확률 ${Math.round(successChance*100)}%`);
+
+    if(r < successChance){
+      if(state.level<CONFIG.maxLevel){
+        state.level++;
+        log(`<span class="success">강화 성공! +${state.level}</span>`);
+        soundSuccess.play();
+      }
+    }else{
+      const reqTickets = getRequiredTickets(state.level);
+      if(state.tickets >= reqTickets && reqTickets>0){
+        state.tickets -= reqTickets;
+        log(`<span class="success">실패하지만 방지권 ${reqTickets}개 사용! (남은: ${state.tickets})</span>`);
+        soundSuccess.play();
+      }else{
+        const breakProb = getBreakChance(state.level);
+        if(rnd()<breakProb){
+          state.isBroken=true;
+          log(`<span class="danger">강화 실패: 무기 파괴됨! (확률 ${Math.round(breakProb*100)}%)</span>`);
+          soundFail.play();
+        }else{
+          if(state.level>0){ state.level--; }
+          log(`<span class="danger">강화 실패: 레벨 하락 → +${state.level}</span>`);
+          soundFail.play();
+        }
+      }
+    }
+    render();
+  }
+
+  function repair(){
+    if(!state.isBroken){ log("수리 필요 없음"); return; }
+    const cost = Math.round(getCost(state.level)*CONFIG.repairMultiplier);
+    if(state.money<cost){ log(`<span class="danger">수리비 부족: ${cost.toLocaleString()}원 필요</span>`); return; }
+    state.money -= cost;
+    state.isBroken=false;
+    log(`<span class="success">수리 완료: ${cost.toLocaleString()}원 지불</span>`);
+    render();
+  }
+
+  function sellWeapon(){
+    const price = getSellPrice(state.level);
+    state.money += price;
+    log(`<span class="success">검 판매: ${price.toLocaleString()}원 획득</span>`);
+    state.level=0;
+    state.isBroken=false;
+    render();
+  }
+
+  function buyTicket(){
+    if(state.money<CONFIG.ticketPrice){
+      log(`<span class="danger">방지권 구매 실패: ${CONFIG.ticketPrice.toLocaleString()}원 필요</span>`); return;
+    }
+    state.money -= CONFIG.ticketPrice;
+    state.tickets++;
+    log(`<span class="success">방지권 1개 구매 (보유: ${state.tickets}개)</span>`);
+    render();
+  }
+
+  function resetAll(){
+    state = { name: "초보자의 검", level:0, money:CONFIG.baseMoney, isBroken:false, tickets:0 };
+    $('log').innerHTML = '';
+    log("시스템 초기화 완료.");
+    render();
+  }
+
+  // 버튼 이벤트
+  const holdable = (id, fn) => {
+    let timer;
+    const el = $(id);
+    el.addEventListener('mousedown',()=>{ fn(); timer=setInterval(fn,150); });
+    el.addEventListener('mouseup',()=>clearInterval(timer));
+    el.addEventListener('mouseleave',()=>clearInterval(timer));
+    el.addEventListener('touchstart',e=>{ e.preventDefault(); fn(); timer=setInterval(fn,150); });
+    el.addEventListener('touchend',()=>clearInterval(timer));
+  };
+
+  holdable('enhanceBtn', enhance);
+  holdable('repairBtn', repair);
+  holdable('sellBtn', sellWeapon);
+  holdable('buyTicketBtn', buyTicket);
+  holdable('resetBtn', resetAll);
+
+  resetAll();
+})();
+</script>
+
+</body>
+</html>
